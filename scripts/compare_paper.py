@@ -1,32 +1,15 @@
 """Compare the simulations with the paper's figures and reported numbers."""
-import csv
+from dataclasses import replace
 
 import numpy as np
-from common import AQUA, BLUE, INK, MUTED, ORANGE, RESULTS, ROOT, YELLOW, plt, save, table
+from common import AQUA, BLUE, INK, MUTED, ORANGE, RESULTS, YELLOW, plt, save, table
 
+from tgi.comparison import OFFSETS, offset_scan, points, rmse
 from tgi.parameters import FIG3_PRINTED, PD, PD_PARAMS, PK_PARAMS, REGIMENS, Dose
 from tgi.pd import tei_analytic, threshold_concentration, time_to_weight, transit_pdf, tumor_weight
 from tgi.pk import auc_inf, clearance, concentration
 
 COLORS = [BLUE, ORANGE, AQUA, YELLOW]
-with open(ROOT / "data" / "digitized_curves.csv") as f:
-    DIGITIZED = list(csv.DictReader(f))
-
-
-def points(figure, curve):
-    r = [x for x in DIGITIZED if x["figure"] == figure and x["curve"] == curve]
-    return (np.array([float(x["day"]) for x in r]),
-            np.array([float(x["weight_g"]) for x in r]))
-
-
-def rmse(figure, curve, pd, pk=None, regimen=None):
-    day, weight = points(figure, curve)
-    sim = tumor_weight(day, PD_PARAMS[pd] if isinstance(pd, str) else pd,
-                       PK_PARAMS[pk] if pk else None,
-                       REGIMENS[regimen] if regimen else ())[0]
-    return float(np.sqrt(np.mean((sim - weight) ** 2))), len(day)
-
-
 # (figure, title, end day, [(label, digitized curve, PD set, PK, regimen)])
 # Paclitaxel start days follow what the figure and Table 2 require, which is
 # the reverse of the paper's text (see the dosing-assignment table).
@@ -90,14 +73,46 @@ def assignment_table():
         for day in ("8", "13"):
             err, _ = rmse("fig7", curve, f"paclitaxel_exp{exp}", "paclitaxel", f"paclitaxel_day{day}")
             in_text = day == ("8" if exp == "1" else "13")
-            rows.append(("paclitaxel", exp, f"start Day {day}", in_text, f"{err:.3f}"))
+            later, _ = rmse("fig7", curve, f"paclitaxel_exp{exp}", "paclitaxel",
+                            f"paclitaxel_day{day}", offset=0.5)
+            rows.append(("paclitaxel", exp, f"start Day {day}", in_text, f"{err:.3f}",
+                         f"{later:.3f}"))
     for exp in ("1", "2"):
         for q, weeks in (("qw2", "2 weeks"), ("qw4", "4 weeks")):
             err, _ = rmse("fig8", f"treated_e{exp}", f"5fu_exp{exp}", "5fu", f"5fu_{q}")
-            rows.append(("5-FU", exp, weeks, q == ("qw2" if exp == "1" else "qw4"), f"{err:.3f}"))
-    rows = [(a, b, c, "yes" if d else "no", e) for a, b, c, d, e in rows]
+            later, _ = rmse("fig8", f"treated_e{exp}", f"5fu_exp{exp}", "5fu", f"5fu_{q}",
+                            offset=0.5)
+            rows.append(("5-FU", exp, weeks, q == ("qw2" if exp == "1" else "qw4"),
+                         f"{err:.3f}", f"{later:.3f}"))
+    rows = [(a, b, c, "yes" if d else "no", e, f) for a, b, c, d, e, f in rows]
     return table(["Drug", "PD parameters (experiment)", "Dosing simulated",
-                  "Matches paper's text", "RMSE (g)"], rows)
+                  "Matches paper's text", "RMSE (g)", "RMSE, 0.5 day later (g)"], rows)
+
+
+def offset_table():
+    """RMSE of every treated arm when all its doses are moved in time."""
+    rows = []
+    for name, title, _, curves in PANELS:
+        for label, key, pd, pk, reg in curves:
+            if reg:
+                err = offset_scan(name, key, pd, pk, reg)
+                rows.append((title, label, *(f"{e:.3f}" for e in err),
+                             f"{OFFSETS[int(np.argmin(err))]:+.2f}"))
+    note = ("RMSE (g) when every dose of an arm starts this many days after its nominal "
+            "day (negative is earlier). This is a diagnostic: all other results use an "
+            "offset of 0.\n\n")
+    return note + table(["Figure", "Curve", *(f"{o:+.2f}" for o in OFFSETS), "Lowest at"], rows)
+
+
+def cpt11_k1_table():
+    """How much do the CPT-11 points constrain k1?"""
+    rows = []
+    for dose in ("45", "60"):
+        half = replace(PD_PARAMS["cpt11"], k1=PD_PARAMS["cpt11"].k1 / 2)
+        args = ("cpt11", f"cpt11_{dose}")
+        rows.append((f"{dose} mg/kg", f"{rmse('fig6', dose, 'cpt11', *args)[0]:.3f}",
+                     f"{rmse('fig6', dose, half, *args)[0]:.3f}"))
+    return table(["Curve", "RMSE, printed k1 (g)", "RMSE, k1 halved (g)"], rows)
 
 
 def numbers_table():
@@ -201,6 +216,8 @@ def main():
         ("Reported numbers", numbers_table()),
         ("Fitted curves (Figs. 6-10, 12, 13)", figure_overlays()),
         ("Dosing assignment check", assignment_table()),
+        ("Dose-time offset scan", offset_table()),
+        ("CPT-11 sensitivity to k1", cpt11_k1_table()),
         ("Time efficacy index (Fig. 11)", tei_figure()),
         ("Fig. 3 units", transit_and_fig3_figure()),
     ]

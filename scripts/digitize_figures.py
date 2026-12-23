@@ -52,6 +52,21 @@ INSETS = {"fig6": (625, 375), "fig7": (400, 185), "fig8": (705, 340),
           "fig13a": (695, 365)}
 HALF_WIDTH = 6
 
+# Earlier days, during and soon after treatment. Days were picked where the
+# curves are separate and, as far as possible, clear of data markers, then
+# checked by overlaying the points on the images. CPT-11 before Day 23 (and
+# Fig. 7 at Day 16) could not be read: markers cover the lines.
+C7 = ["control_solid", "control_dashed", "treated_solid", "treated_dashed"]
+C8 = ["control_e1", "control_e2", "treated_e1", "treated_e2"]
+EARLY = {
+    "fig6": [(d, ["control", "45", "60"]) for d in (23, 24, 29)],
+    "fig7": [(d, C7) for d in (18, 21)],
+    "fig8": [(d, C8) for d in (20, 23)],
+    "fig9": [(d, ["control", "qd11"]) for d in (14.5, 16.5)],
+    "fig10": [(d, ["tid1", "bid4"]) for d in (15.5, 17.5, 24.5)],
+    "fig12": [(d, ["control", "15", "30"]) for d in (16, 18, 22)],
+}
+
 
 def load(doc, page, index):
     xref = doc[page].get_images(full=True)[index][0]
@@ -101,7 +116,7 @@ def main(pdf):
             ink[:bottom, int(xa[0]) + 5:right] = False
         px = lambda d: xa[0] + (d - xa[1]) * (xa[2] - xa[0]) / (xa[3] - xa[1])
         val = lambda row: ya[1] + (ya[0] - row) * (ya[3] - ya[1]) / (ya[0] - ya[2])
-        for day, names in samples:
+        for day, names in sorted(samples + EARLY.get(fig, [])):
             top, bottom = int(ya[2]) - 8, int(ya[0]) - 4  # exclude the x axis
             rows = line_rows(ink, int(round(px(day))), len(names), top, bottom)
             if rows is None:

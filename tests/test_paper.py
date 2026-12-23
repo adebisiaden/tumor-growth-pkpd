@@ -1,26 +1,20 @@
 """Agreement with curves read from the paper's figures."""
-import csv
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from tgi.parameters import PD_PARAMS, PK_PARAMS, REGIMENS
-from tgi.pd import tumor_weight
-
-with open(Path(__file__).resolve().parents[1] / "data" / "digitized_curves.csv") as f:
-    ROWS = list(csv.DictReader(f))
+from tgi.comparison import OFFSETS, offset_scan, points, shift_doses
+from tgi.comparison import rmse as rmse_and_count
+from tgi.parameters import REGIMENS
 
 
-def rmse(figure, curve, pd, pk=None, regimen=None):
-    r = [x for x in ROWS if x["figure"] == figure and x["curve"] == curve]
-    day = np.array([float(x["day"]) for x in r])
-    sim = tumor_weight(day, PD_PARAMS[pd], PK_PARAMS[pk] if pk else None,
-                       REGIMENS[regimen] if regimen else ())[0]
-    return np.sqrt(np.mean((sim - [float(x["weight_g"]) for x in r]) ** 2))
+def rmse(*args, **kw):
+    return rmse_and_count(*args, **kw)[0]
 
 
-# Tolerances sit just above the errors found when the comparison was made.
+# These are regression checks, not evidence of a good fit: each limit sits above
+# the error this code had when the limit was set, so that a change in the model
+# or data is noticed. The Drug B bolus, paclitaxel and CPT-11 errors are large
+# for curves that are meant to be the authors' own fits.
 @pytest.mark.parametrize("args, limit", [
     (("fig6", "60", "cpt11", "cpt11", "cpt11_60"), 0.20),
     (("fig7", "treated_solid", "paclitaxel_exp1", "paclitaxel", "paclitaxel_day13"), 0.30),
@@ -39,3 +33,32 @@ def test_curve_agreement(args, limit):
 def test_paclitaxel_start_days_as_written_in_the_text_do_not_fit():
     """Guards the documented discrepancy."""
     assert rmse("fig7", "treated_dashed", "paclitaxel_exp2", "paclitaxel", "paclitaxel_day13") > 0.8
+
+
+def test_shift_doses_moves_only_the_start_time():
+    doses = REGIMENS["drug_b_inf83"]
+    moved = shift_doses(doses, 0.5)
+    assert moved[0].time == doses[0].time + 0.5
+    assert (moved[0].amount, moved[0].duration) == (doses[0].amount, doses[0].duration)
+
+
+def test_offset_scan_matches_single_runs():
+    args = ("fig12", "30", "drug_b_bolus", "drug_b", "drug_b_30")
+    scan = offset_scan(*args)
+    assert scan[OFFSETS.index(0.0)] == pytest.approx(rmse(*args))
+    assert scan[OFFSETS.index(0.5)] == pytest.approx(rmse(*args, offset=0.5))
+
+
+def test_half_day_offset_lowers_drug_b_but_not_drug_a_qd_error():
+    """Guards the offset finding reported in the README."""
+    b = ("fig12", "30", "drug_b_bolus", "drug_b", "drug_b_30")
+    a = ("fig9", "qd11", "drug_a_qd", "drug_a", "drug_a_qd11")
+    assert rmse(*b, offset=0.5) < 0.2 * rmse(*b)
+    assert np.argmin(offset_scan(*a)) == OFFSETS.index(0.0)
+
+
+def test_points_loader():
+    day, weight = points("fig6", "45")
+    assert len(day) == len(weight) == len(np.unique(day))
+    with pytest.raises(KeyError):
+        points("fig6", "nonexistent")
