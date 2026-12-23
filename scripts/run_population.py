@@ -4,7 +4,8 @@ import argparse
 import numpy as np
 from common import AQUA, BLUE, INK, ORANGE, RESULTS, plt, save, table
 
-from tgi.population import AS_STUDIED, CV, EQUAL_TOTAL, T, sample, simulate_schedules
+from tgi.population import (AS_STUDIED, CV, EQUAL_TOTAL, T, paired_difference, sample,
+                            simulate_schedules, typical_delays)
 from tgi.sensitivity import NAMES
 
 COLORS = (BLUE, ORANGE, AQUA)
@@ -13,6 +14,33 @@ COLORS = (BLUE, ORANGE, AQUA)
 def summary(x, digits=2):
     q = np.percentile(x, [50, 5, 95])
     return f"{q[0]:.{digits}f} ({q[1]:.{digits}f} to {q[2]:.{digits}f})"
+
+
+TARGETS = (1, 2, 4, 8)
+PAIRS = (("qd x 11 days", "tid x 1 day"), ("qd x 11 days", "bid x 4 days"),
+         ("bid x 4 days", "tid x 1 day"))
+
+
+def paired_table(results):
+    rows = []
+    for a, b in PAIRS:
+        d = paired_difference(results[a][1]["tei_days"], results[b][1]["tei_days"])
+        rows.append((f"{a} minus {b}", f"{d['median']:.2f} ({d['low']:.2f} to {d['high']:.2f})",
+                     f"{d['above']:.1%}", d["n"]))
+    return table(["Comparison", "Difference in TEI at 4 g (days)", "Animals gaining > 1 day",
+                  "Animals"], rows)
+
+
+def target_tables():
+    text = ("\n## Typical animal: delay by target weight, equal total dose\n\n"
+            "No between-animal variability; all parameters at their typical values. "
+            "Values are delays in days.\n")
+    for title, linear in (("With the linear growth phase (the model)", True),
+                          ("Linear growth phase removed (diagnostic)", False)):
+        delays = typical_delays(TARGETS, EQUAL_TOTAL, linear)
+        rows = [(f"{g} g", *(f"{v:.2f}" for v in delays[g].values())) for g in TARGETS]
+        text += f"\n### {title}\n\n" + table(["Target", *EQUAL_TOTAL], rows) + "\n"
+    return text
 
 
 def main(n=2000):
@@ -49,9 +77,12 @@ def main(n=2000):
         text += f"\n## {title}\n\n" + table(
             ["Schedule", "Total mg/kg", "TEI at 4 g (days)", "Weight Day 33 (g)",
              "Tumor shrank below Day 9 weight", "Excluded (4 g not reached)"], rows) + "\n"
+        text += "\nPaired differences (same animal under both schedules):\n\n"
+        text += paired_table(results) + "\n"
         best = np.stack([m["weight_day33_g"] for _, m in results.values()]).argmin(axis=0)
         text += "\nSmallest Day 33 tumor within the same animal: " + ", ".join(
             f"{name} {np.mean(best == i):.1%}" for i, name in enumerate(results)) + ".\n"
+    text += target_tables()
     save(fig, "population.png")
     (RESULTS / "population.md").write_text(text)
     print(text)

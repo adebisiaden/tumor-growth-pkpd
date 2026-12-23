@@ -47,3 +47,29 @@ def test_population_sample():
 def test_equal_total_dose_really_is_equal():
     totals = {sum(d.amount for d in doses) for doses in population.EQUAL_TOTAL.values()}
     assert totals == {660.0}
+
+
+def test_grouped_sobol_on_ishigami():
+    """Grouping inputs 0 and 2 gives 1 - S2 for both closed and total indices."""
+    def ishigami(x):
+        return (np.sin(x[:, 0]) + 7 * np.sin(x[:, 1]) ** 2
+                + 0.1 * x[:, 2] ** 4 * np.sin(x[:, 0]))[None]
+
+    r = sensitivity.sobol_indices(ishigami, [-np.pi] * 3, [np.pi] * 3, n=8192, n_resamples=20,
+                                  groups=[[0, 2]])
+    np.testing.assert_allclose(r["first"], [[0.558]], atol=0.02)
+    np.testing.assert_allclose(r["total"], [[0.558]], atol=0.02)
+
+
+def test_paired_difference_is_within_subject_and_drops_nan():
+    d = population.paired_difference([3.0, 10.0, 5.0, np.nan], [1.0, 10.0, 4.5, 2.0])
+    assert d["n"] == 3 and d["median"] == 0.5
+    assert d["above"] == pytest.approx(1 / 3)
+
+
+def test_schedule_ranking_depends_on_target_weight():
+    """Guards the README statement: the best schedule changes with the target."""
+    delays = population.typical_delays((1, 4), population.EQUAL_TOTAL)
+    tid, qd = "tid x 1 day", "qd x 11 days"
+    assert delays[1][tid] > delays[1][qd]
+    assert delays[4][qd] > delays[4][tid]

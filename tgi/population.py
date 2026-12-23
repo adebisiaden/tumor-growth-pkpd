@@ -60,4 +60,30 @@ def simulate_schedules(X, schedules):
     return control, results
 
 
-__all__ = ["CV", "T", "AS_STUDIED", "EQUAL_TOTAL", "sample", "simulate_schedules"]
+def paired_difference(a, b, gain=1.0):
+    """Within-animal a - b. NaN pairs are dropped.
+
+    Returns the median, 5th and 95th percentiles, and the fraction of animals
+    with a difference above ``gain``.
+    """
+    d = np.asarray(a, float) - np.asarray(b, float)
+    d = d[np.isfinite(d)]
+    median, low, high = np.percentile(d, [50, 5, 95])
+    return dict(median=median, low=low, high=high, above=float(np.mean(d > gain)), n=d.size)
+
+
+def typical_delays(targets, schedules, linear_phase=True):
+    """Delay (days) of the typical animal to reach each target weight (g).
+
+    Returns {target: {schedule: delay}}. With linear_phase=False, lambda1 is
+    made so large that growth stays exponential.
+    """
+    X = BASE.copy()
+    if not linear_phase:
+        X[NAMES.index("lam1")] = 1e9
+    pd, pk = unpack(X)
+    t = np.arange(0, 150.005, 0.01)
+    control = tumor_weight(t, pd)
+    treated = {name: tumor_weight(t, pd, pk, doses) for name, doses in schedules.items()}
+    return {g: {name: float(time_to_weight(t, w, g)[0] - time_to_weight(t, control, g)[0])
+                for name, w in treated.items()} for g in targets}

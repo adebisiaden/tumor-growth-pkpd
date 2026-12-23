@@ -4,7 +4,8 @@ import argparse
 import numpy as np
 from common import AQUA, BLUE, INK, ORANGE, RESULTS, YELLOW, plt, save, table
 
-from tgi.sensitivity import NAMES, OUTPUTS, global_sensitivity, local_sensitivity, local_time_course
+from tgi.sensitivity import (EXPOSURE_POTENCY, NAMES, OUTPUTS, global_sensitivity,
+                             local_sensitivity, local_time_course, one_at_a_time)
 
 LABELS = ["k1", "k2", "λ0", "λ1", "w0", "V1", "k10", "k12", "k21"]
 
@@ -58,6 +59,18 @@ def main(n=1024):
                   [(p, f"{local[0, i]:+.3f}", f"{local[1, i]:+.3f}") for i, p in enumerate(NAMES)])
     text += f"\n\n## Global (Sobol, n = {n}, uniform ±30 %)\n\n"
     text += table(["Output", "Parameter", "First order", "Total", "Total, 95 % CI"], rows) + "\n"
+    group = [NAMES.index(p) for p in EXPOSURE_POTENCY]
+    grouped = global_sensitivity(n=n, groups=[group])
+    text += "\n## Grouped index: k2, V1 and k10 varied together\n\n"
+    text += table(["Output", "First order (closed)", "Total", "Total, 95 % CI"],
+                  [(title, f"{grouped['first'][k, 0]:.3f}", f"{grouped['total'][k, 0]:.3f}",
+                    f"{grouped['total_ci'][0, k, 0]:.3f} to {grouped['total_ci'][1, k, 0]:.3f}")
+                   for k, title in enumerate(OUTPUTS)]) + "\n"
+    factors = (0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
+    sweeps = [(p, one_at_a_time(p, factors)[0]) for p in ("lam0", "lam1")]
+    text += "\n## Day 33 tumor weight (g), one parameter at a time\n\n"
+    text += table(["Parameter", *(f"x {f}" for f in factors)],
+                  [(p, *(f"{v:.2f}" for v in y)) for p, y in sweeps]) + "\n"
     (RESULTS / "sensitivity.md").write_text(text)
     print(text)
 

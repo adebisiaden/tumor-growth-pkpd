@@ -43,6 +43,17 @@ def evaluate(X, doses=DOSES, chunk=2000, **kw):
     return result
 
 
+# k2 / (V1 * k10) sets k2 times AUC, so these three act almost as one factor.
+EXPOSURE_POTENCY = ("k2", "V1", "k10")
+
+
+def one_at_a_time(name, factors):
+    """Outputs when one parameter is scaled by each factor, others at base."""
+    X = np.tile(BASE, (len(factors), 1))
+    X[:, NAMES.index(name)] *= np.asarray(factors, float)
+    return evaluate(X)
+
+
 def perturbed(base, h):
     """Base row, then each parameter raised by h, then each lowered by h."""
     n = base.size
@@ -67,14 +78,18 @@ def local_time_course(t, base=BASE, h=0.01):
     return (w[1:n + 1] - w[n + 1:]) / (2 * h * w[0])
 
 
-def sobol_indices(func, lower, upper, n=1024, seed=1, n_resamples=1000):
+def sobol_indices(func, lower, upper, n=1024, seed=1, n_resamples=1000,
+                  groups=None):
     """Sobol indices for independent uniform inputs.
 
     Saltelli sampling on a scrambled Sobol sequence, the Saltelli (2010)
     first-order and Jansen total-order estimators, and a percentile bootstrap.
     Everything is seeded. func maps (m, d) inputs to (n_outputs, m) values.
 
-    Returns a dict of arrays of shape (n_outputs, d); the *_ci entries have a
+    groups is an optional list of lists of input positions. Each group is then
+    varied as one factor (closed first-order and total indices of the group).
+
+    Returns a dict of arrays of shape (n_outputs, d or len(groups)); the *_ci entries have a
     leading axis (low, high). n must be a power of two.
     """
     lower, upper = np.asarray(lower, float), np.asarray(upper, float)
@@ -82,14 +97,16 @@ def sobol_indices(func, lower, upper, n=1024, seed=1, n_resamples=1000):
     u = stats.qmc.Sobol(2 * d, seed=seed).random_base2(int(np.log2(n)))
     A = lower + u[:, :d] * (upper - lower)
     B = lower + u[:, d:] * (upper - lower)
-    AB = np.tile(A, (d, 1, 1))
-    for i in range(d):
-        AB[i, :, i] = B[:, i]
+    groups = [[i] for i in range(d)] if groups is None else groups
+    k = len(groups)
+    AB = np.tile(A, (k, 1, 1))
+    for i, g in enumerate(groups):
+        AB[i][:, g] = B[:, g]
     y = func(np.concatenate([A, B, AB.reshape(-1, d)]))
     mean = y[:, :2 * n].mean(axis=1, keepdims=True)
     y = y - mean  # centring reduces the estimator variance
     fA, fB = y[:, :n], y[:, n:2 * n]
-    fAB = y[:, 2 * n:].reshape(len(y), d, n)
+    fAB = y[:, 2 * n:].reshape(len(y), k, n)
 
     def estimate(rows):
         a, b, ab = fA[:, rows], fB[:, rows], fAB[:, :, rows]
@@ -105,7 +122,8 @@ def sobol_indices(func, lower, upper, n=1024, seed=1, n_resamples=1000):
     return dict(first=first, total=total, first_ci=ci(0), total_ci=ci(1))
 
 
-def global_sensitivity(n=1024, spread=0.30, seed=1, n_resamples=1000):
+def global_sensitivity(n=1024, spread=0.30, seed=1, n_resamples=1000, groups=None):
     """Sobol indices of OUTPUTS for parameters uniform within +/- spread."""
     return sobol_indices(evaluate, BASE * (1 - spread), BASE * (1 + spread),
-                         n=n, seed=seed, n_resamples=n_resamples)
+                         n=n, seed=seed, n_resamples=n_resamples,
+                         groups=groups)
