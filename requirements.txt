@@ -1,0 +1,6 @@
+numpy>=2.0
+scipy>=1.11
+matplotlib>=3.8
+pytest>=8.0
+# Only for scripts/digitize_figures.py, which needs your own copy of the paper:
+# pymupdf>=1.24
